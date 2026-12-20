@@ -2,7 +2,9 @@ package impulsewatch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,5 +75,124 @@ func TestWrapJobAndListMonitors(t *testing.T) {
 	}
 	if seenAuth != "Bearer iw_go_test" || res["monitors"] == nil {
 		t.Fatalf("unexpected auth/monitors: auth=%q res=%+v", seenAuth, res)
+	}
+}
+
+func TestIntelligenceMethods(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.RequestURI())
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer ts.Close()
+
+	cl := New(Config{
+		APIKey:     "iw_go_ai",
+		BaseURL:    ts.URL,
+		HTTPClient: ts.Client(),
+	})
+
+	ctx := context.Background()
+	if _, err := cl.GetIntelligenceStatus(ctx); err != nil {
+		t.Fatalf("GetIntelligenceStatus: %v", err)
+	}
+	if _, err := cl.ListAnomalies(ctx, "open", 10, "latency_spike"); err != nil {
+		t.Fatalf("ListAnomalies: %v", err)
+	}
+	if _, err := cl.ListBriefs(ctx, 5, BriefFilter{IncidentID: "inc_1", AnomalyID: "an_1", DeployID: "dep_1"}); err != nil {
+		t.Fatalf("ListBriefs: %v", err)
+	}
+	if _, err := cl.Analyze(ctx, map[string]any{"incident_id": "inc_1"}); err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if _, err := cl.RecordDeploy(ctx, map[string]any{"service": "api"}); err != nil {
+		t.Fatalf("RecordDeploy: %v", err)
+	}
+	if _, err := cl.AuditSetup(ctx, map[string]any{"files": []map[string]any{{"filename": "nginx.conf", "content": "server {}"}}}); err != nil {
+		t.Fatalf("AuditSetup: %v", err)
+	}
+
+	want := []string{
+		"GET /v1/intelligence/status",
+		"GET /v1/anomalies?kind=latency_spike&limit=10&status=open",
+		"GET /v1/intelligence/briefs?anomaly_id=an_1&deploy_id=dep_1&incident_id=inc_1&limit=5",
+		"POST /v1/intelligence/analyze",
+		"POST /v1/deploys",
+		"POST /v1/intelligence/audit-setup",
+	}
+	if len(paths) != len(want) {
+		t.Fatalf("expected %d requests, got %d: %v", len(want), len(paths), paths)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Fatalf("req %d: got %q want %q", i, paths[i], want[i])
+		}
+	}
+}
+
+func TestHeartbeatFailStartAndMaintenanceWindowContract(t *testing.T) {
+	type captured struct {
+		Method      string
+		Path        string
+		RawQuery    string
+		ContentType string
+		Body        string
+	}
+	var seen []captured
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		seen = append(seen, captured{
+			Method:      r.Method,
+			Path:        r.URL.Path,
+			RawQuery:    r.URL.RawQuery,
+			ContentType: r.Header.Get("Content-Type"),
+			Body:        string(raw),
+		})
+		_, _ = w.Write([]byte(`{"id":"mw_1","name":"DB Upgrade"}`))
+	}))
+	defer ts.Close()
+
+	cl := New(Config{
+		APIKey:           "iw_go_contract",
+		BaseURL:          ts.URL,
+		HeartbeatBaseURL: ts.URL,
+		HTTPClient:       ts.Client(),
+	})
+
+	ctx := context.Background()
+	if err := cl.PingHeartbeat(ctx, "hb_go_1", "fail", 250*time.Millisecond, "connection reset"); err != nil {
+		t.Fatalf("PingHeartbeat fail: %v", err)
+	}
+	if err := cl.PingHeartbeat(ctx, "hb_go_1", "start", 0, ""); err != nil {
+		t.Fatalf("PingHeartbeat start: %v", err)
+	}
+	if _, err := cl.CreateMaintenanceWindow(ctx, "DB Upgrade", time.Now().UTC(), time.Now().UTC().Add(time.Hour), nil, ""); err != nil {
+		t.Fatalf("CreateMaintenanceWindow: %v", err)
+	}
+
+	if len(seen) != 3 {
+		t.Fatalf("expected 3 calls, got %d", len(seen))
+	}
+	if seen[0].Path != "/ping/hb_go_1/fail" || seen[0].Body != "connection reset" || seen[0].ContentType != "text/plain; charset=utf-8" {
+		t.Fatalf("unexpected fail ping: %+v", seen[0])
+	}
+	if strings.Contains(seen[0].RawQuery, "status=") || strings.Contains(seen[0].RawQuery, "msg=") {
+		t.Fatalf("fail ping leaked status/msg in query: %q", seen[0].RawQuery)
+	}
+	if seen[1].Path != "/ping/hb_go_1/start" {
+		t.Fatalf("unexpected start ping: %+v", seen[1])
+	}
+	var mwBody map[string]any
+	if err := json.Unmarshal([]byte(seen[2].Body), &mwBody); err != nil {
+		t.Fatalf("invalid maintenance window JSON: %v", err)
+	}
+	if mwBody["name"] != "DB Upgrade" {
+		t.Fatalf("expected name='DB Upgrade', got %+v", mwBody)
+	}
+	if _, hasTitle := mwBody["title"]; hasTitle {
+		t.Fatalf("maintenance window must not send legacy title field: %+v", mwBody)
+	}
+	if !strings.Contains(seen[2].Body, `"monitor_ids":[]`) {
+		t.Fatalf("expected monitor_ids:[] (not null), got %s", seen[2].Body)
 	}
 }

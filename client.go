@@ -111,28 +111,40 @@ func (c *Client) PingHeartbeat(ctx context.Context, token, status string, durati
 	if err != nil {
 		return err
 	}
-	q := url.Values{}
-	if status != "" && status != "ok" {
-		q.Set("status", status)
+	suffix := ""
+	switch cleanStatus := strings.ToLower(strings.TrimSpace(status)); cleanStatus {
+	case "", "ok", "0":
+		suffix = ""
+	case "fail", "start", "log":
+		suffix = "/" + cleanStatus
+	default:
+		if code, convErr := strconv.Atoi(cleanStatus); convErr == nil && code >= 1 && code <= 255 {
+			suffix = "/" + strconv.Itoa(code)
+		}
 	}
+	q := url.Values{}
 	if duration > 0 {
 		q.Set("duration_ms", strconv.FormatInt(duration.Milliseconds(), 10))
 	}
+	endpoint := c.heartbeatBaseURL + "/ping/" + seg + suffix
+	if encoded := q.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+	var bodyReader io.Reader
 	if message != "" {
 		if len(message) > 200 {
 			message = message[:200]
 		}
-		q.Set("msg", message)
+		bodyReader = strings.NewReader(message)
 	}
-	endpoint := c.heartbeatBaseURL + "/ping/" + seg
-	if encoded := q.Encode(); encoded != "" {
-		endpoint += "?" + encoded
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bodyReader)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.0.0")
+	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.1.0")
+	if bodyReader != nil {
+		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return err
@@ -173,7 +185,7 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.0.0")
+	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.1.0")
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -214,16 +226,107 @@ func (c *Client) ListMonitors(ctx context.Context) (map[string]any, error) {
 	return out, err
 }
 
+// BriefFilter configures optional query filters for ListBriefs.
+type BriefFilter struct {
+	IncidentID string
+	AnomalyID  string
+	DeployID   string
+}
+
 // CreateMaintenanceWindow opens a maintenance window (ideal for CI/CD deploy hooks).
-func (c *Client) CreateMaintenanceWindow(ctx context.Context, title string, startsAt, endsAt time.Time, monitorIDs []string, message string) (map[string]any, error) {
+func (c *Client) CreateMaintenanceWindow(ctx context.Context, name string, startsAt, endsAt time.Time, monitorIDs []string, message string) (map[string]any, error) {
+	if monitorIDs == nil {
+		monitorIDs = []string{}
+	}
 	var out map[string]any
 	payload := map[string]any{
-		"title":       title,
+		"name":        name,
 		"starts_at":   startsAt.UTC().Format(time.RFC3339),
 		"ends_at":     endsAt.UTC().Format(time.RFC3339),
 		"monitor_ids": monitorIDs,
-		"message":     message,
+	}
+	if message != "" {
+		payload["message"] = message
 	}
 	err := c.DoJSON(ctx, http.MethodPost, "/v1/maintenance-windows", payload, &out)
+	return out, err
+}
+
+// GetIntelligenceStatus returns workspace AI Intelligence status, allowances, and consent state.
+func (c *Client) GetIntelligenceStatus(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/intelligence/status", nil, &out)
+	return out, err
+}
+
+// ListAnomalies retrieves Stage 1 statistical anomalies and configuration/security drifts.
+func (c *Client) ListAnomalies(ctx context.Context, status string, limit int, kind ...string) (map[string]any, error) {
+	if status == "" {
+		status = "open"
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := url.Values{}
+	q.Set("status", status)
+	q.Set("limit", strconv.Itoa(limit))
+	if len(kind) > 0 && strings.TrimSpace(kind[0]) != "" {
+		q.Set("kind", strings.TrimSpace(kind[0]))
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/anomalies?"+q.Encode(), nil, &out)
+	return out, err
+}
+
+// ListBriefs retrieves persisted AI Intelligence root cause briefs and setup audits.
+func (c *Client) ListBriefs(ctx context.Context, limit int, filters ...BriefFilter) (map[string]any, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	q := url.Values{}
+	q.Set("limit", strconv.Itoa(limit))
+	if len(filters) > 0 {
+		f := filters[0]
+		if strings.TrimSpace(f.IncidentID) != "" {
+			q.Set("incident_id", strings.TrimSpace(f.IncidentID))
+		}
+		if strings.TrimSpace(f.AnomalyID) != "" {
+			q.Set("anomaly_id", strings.TrimSpace(f.AnomalyID))
+		}
+		if strings.TrimSpace(f.DeployID) != "" {
+			q.Set("deploy_id", strings.TrimSpace(f.DeployID))
+		}
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/intelligence/briefs?"+q.Encode(), nil, &out)
+	return out, err
+}
+
+// Analyze triggers an on-demand AI root cause analysis (reuses correlated brief within 30m for 0 credits).
+func (c *Client) Analyze(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	req := map[string]any{"trigger_source": "sdk_go"}
+	for k, v := range payload {
+		req[k] = v
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/intelligence/analyze", req, &out)
+	return out, err
+}
+
+// RecordDeploy logs a release event for AI post-deploy regression correlation.
+func (c *Client) RecordDeploy(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/deploys", payload, &out)
+	return out, err
+}
+
+// AuditSetup cross-checks scrubbed infrastructure/runtime config snippets against live monitor telemetry.
+func (c *Client) AuditSetup(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	req := map[string]any{"trigger_source": "sdk_go"}
+	for k, v := range payload {
+		req[k] = v
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/intelligence/audit-setup", req, &out)
 	return out, err
 }
