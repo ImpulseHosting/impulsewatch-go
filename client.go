@@ -141,7 +141,7 @@ func (c *Client) PingHeartbeat(ctx context.Context, token, status string, durati
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.1.0")
+	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.2.0")
 	if bodyReader != nil {
 		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	}
@@ -185,7 +185,7 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.1.0")
+	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.2.0")
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -328,5 +328,102 @@ func (c *Client) AuditSetup(ctx context.Context, payload map[string]any) (map[st
 	}
 	var out map[string]any
 	err := c.DoJSON(ctx, http.MethodPost, "/v1/intelligence/audit-setup", req, &out)
+	return out, err
+}
+
+// AskPulse invokes ImpulseWatch Pulse with optional fingerprint caching (cache_key, bypass_cache, ephemeral).
+func (c *Client) AskPulse(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/intelligence/copilot", payload, &out)
+	return out, err
+}
+
+// ListAgents returns enrolled Linux Server Monitoring Agents and plan quota metadata.
+func (c *Client) ListAgents(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/agents", nil, &out)
+	return out, err
+}
+
+// ListDatabases returns all monitored PostgreSQL, MySQL/MariaDB, and Valkey/Redis databases, quota, and collector allowlist IPs.
+func (c *Client) ListDatabases(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/databases", nil, &out)
+	return out, err
+}
+
+// GetDatabase returns a single monitored database, its latest telemetry snapshot, alert rules, and trend points.
+func (c *Client) GetDatabase(ctx context.Context, databaseID string, rangeStr ...string) (map[string]any, error) {
+	seg, err := safeSegment(databaseID, "databaseID")
+	if err != nil {
+		return nil, err
+	}
+	rg := "24h"
+	if len(rangeStr) > 0 {
+		switch rangeStr[0] {
+		case "6h", "24h", "7d", "30d":
+			rg = rangeStr[0]
+		}
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodGet, "/v1/databases/"+seg+"?range="+url.QueryEscape(rg), nil, &out)
+	return out, err
+}
+
+// TestDatabaseConnection validates a PostgreSQL, MySQL/MariaDB, or Valkey/Redis TLS connection without saving credentials.
+func (c *Client) TestDatabaseConnection(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/databases/test", payload, &out)
+	return out, err
+}
+
+// CreateDatabase registers a new Remote TLS or Outbound Agent-Push database monitor.
+func (c *Client) CreateDatabase(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/databases", payload, &out)
+	return out, err
+}
+
+// UpdateDatabase updates database settings, Warning vs Critical alert_rules / alert_preset, applied optimizations, or dismissed queries.
+func (c *Client) UpdateDatabase(ctx context.Context, databaseID string, payload map[string]any) (map[string]any, error) {
+	seg, err := safeSegment(databaseID, "databaseID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPatch, "/v1/databases/"+seg, payload, &out)
+	return out, err
+}
+
+// DeleteDatabase removes a monitored database and its stored telemetry snapshots.
+func (c *Client) DeleteDatabase(ctx context.Context, databaseID string) (map[string]any, error) {
+	seg, err := safeSegment(databaseID, "databaseID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodDelete, "/v1/databases/"+seg, nil, &out)
+	return out, err
+}
+
+// PollDatabase triggers an immediate live telemetry poll for a Remote TLS database.
+func (c *Client) PollDatabase(ctx context.Context, databaseID string) (map[string]any, error) {
+	seg, err := safeSegment(databaseID, "databaseID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/databases/"+seg+"/poll", map[string]any{}, &out)
+	return out, err
+}
+
+// RunDatabaseCommand executes a read-only diagnostic command or host-locked ephemeral Admin DDL/maintenance command.
+func (c *Client) RunDatabaseCommand(ctx context.Context, databaseID string, payload map[string]any) (map[string]any, error) {
+	seg, err := safeSegment(databaseID, "databaseID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/databases/"+seg+"/psql", payload, &out)
 	return out, err
 }

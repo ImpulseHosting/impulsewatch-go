@@ -196,3 +196,68 @@ func TestHeartbeatFailStartAndMaintenanceWindowContract(t *testing.T) {
 		t.Fatalf("expected monitor_ids:[] (not null), got %s", seen[2].Body)
 	}
 }
+
+func TestDatabaseMonitoringAndPulseMethods(t *testing.T) {
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer ts.Close()
+
+	cl := New(Config{APIKey: "iw_go_db", BaseURL: ts.URL, HTTPClient: ts.Client()})
+	ctx := context.Background()
+
+	if _, err := cl.ListDatabases(ctx); err != nil {
+		t.Fatalf("ListDatabases: %v", err)
+	}
+	if _, err := cl.GetDatabase(ctx, "db_1", "7d"); err != nil {
+		t.Fatalf("GetDatabase: %v", err)
+	}
+	if _, err := cl.TestDatabaseConnection(ctx, map[string]any{"engine": "mysql", "dsn": "mysql://ro:pw@db.example.com:3306/app?sslmode=require"}); err != nil {
+		t.Fatalf("TestDatabaseConnection: %v", err)
+	}
+	if _, err := cl.CreateDatabase(ctx, map[string]any{"name": "Prod MySQL", "engine": "mysql", "alert_preset": "intermediate"}); err != nil {
+		t.Fatalf("CreateDatabase: %v", err)
+	}
+	if _, err := cl.UpdateDatabase(ctx, "db_1", map[string]any{"alert_preset": "full"}); err != nil {
+		t.Fatalf("UpdateDatabase: %v", err)
+	}
+	if _, err := cl.PollDatabase(ctx, "db_1"); err != nil {
+		t.Fatalf("PollDatabase: %v", err)
+	}
+	if _, err := cl.RunDatabaseCommand(ctx, "db_1", map[string]any{"command": "\\di", "read_only": true}); err != nil {
+		t.Fatalf("RunDatabaseCommand: %v", err)
+	}
+	if _, err := cl.DeleteDatabase(ctx, "db_1"); err != nil {
+		t.Fatalf("DeleteDatabase: %v", err)
+	}
+	if _, err := cl.AskPulse(ctx, map[string]any{"message": "Diagnose", "cache_key": "db_diag:db_1:x", "ephemeral": true}); err != nil {
+		t.Fatalf("AskPulse: %v", err)
+	}
+	if _, err := cl.ListAgents(ctx); err != nil {
+		t.Fatalf("ListAgents: %v", err)
+	}
+
+	want := []string{
+		"GET /v1/databases",
+		"GET /v1/databases/db_1?range=7d",
+		"POST /v1/databases/test",
+		"POST /v1/databases",
+		"PATCH /v1/databases/db_1",
+		"POST /v1/databases/db_1/poll",
+		"POST /v1/databases/db_1/psql",
+		"DELETE /v1/databases/db_1",
+		"POST /v1/intelligence/copilot",
+		"GET /v1/agents",
+	}
+	if len(paths) != len(want) {
+		t.Fatalf("got %d calls %v, want %d", len(paths), paths, len(want))
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Fatalf("call[%d] = %q, want %q", i, paths[i], want[i])
+		}
+	}
+}
