@@ -141,7 +141,7 @@ func (c *Client) PingHeartbeat(ctx context.Context, token, status string, durati
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.2.0")
+	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.3.0")
 	if bodyReader != nil {
 		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	}
@@ -185,7 +185,7 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.2.0")
+	req.Header.Set("User-Agent", "impulsewatch-go-sdk/1.3.0")
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -219,10 +219,227 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 	return nil
 }
 
+// GetDashboardOverview returns fleet-wide availability, average latency, and recent incidents.
+func (c *Client) GetDashboardOverview(ctx context.Context, rangeStr ...string) (map[string]any, error) {
+	rg := "7d"
+	if len(rangeStr) > 0 && strings.TrimSpace(rangeStr[0]) != "" {
+		rg = strings.TrimSpace(rangeStr[0])
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/dashboard/overview?range="+url.QueryEscape(rg), nil, &out)
+	return out, err
+}
+
+// ListLocations returns all active global Post-Quantum mTLS probe regions and the probe IPs feed URL.
+func (c *Client) ListLocations(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/locations", nil, &out)
+	return out, err
+}
+
 // ListMonitors retrieves all monitors in the authenticated organization.
 func (c *Client) ListMonitors(ctx context.Context) (map[string]any, error) {
 	var out map[string]any
 	err := c.DoJSON(ctx, http.MethodGet, "/v1/monitors", nil, &out)
+	return out, err
+}
+
+// GetMonitor fetches a single monitor by ID.
+func (c *Client) GetMonitor(ctx context.Context, monitorID string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodGet, "/v1/monitors/"+seg, nil, &out)
+	return out, err
+}
+
+// CreateMonitor creates a new monitor in the authenticated organization.
+func (c *Client) CreateMonitor(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/monitors", payload, &out)
+	return out, err
+}
+
+// UpdateMonitor partially updates an existing monitor.
+func (c *Client) UpdateMonitor(ctx context.Context, monitorID string, payload map[string]any) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPatch, "/v1/monitors/"+seg, payload, &out)
+	return out, err
+}
+
+// DeleteMonitor permanently deletes a monitor.
+func (c *Client) DeleteMonitor(ctx context.Context, monitorID string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodDelete, "/v1/monitors/"+seg, nil, &out)
+	return out, err
+}
+
+// PauseMonitor temporarily pauses checks for a monitor.
+func (c *Client) PauseMonitor(ctx context.Context, monitorID string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/monitors/"+seg+"/pause", map[string]any{}, &out)
+	return out, err
+}
+
+// ResumeMonitor resumes scheduled checks for a paused monitor.
+func (c *Client) ResumeMonitor(ctx context.Context, monitorID string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/monitors/"+seg+"/resume", map[string]any{}, &out)
+	return out, err
+}
+
+// TestMonitor triggers an immediate multi-region live probe test for a monitor.
+func (c *Client) TestMonitor(ctx context.Context, monitorID string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/monitors/"+seg+"/test", map[string]any{}, &out)
+	return out, err
+}
+
+// GetMonitorMetrics returns time-series latency and check results for a monitor.
+func (c *Client) GetMonitorMetrics(ctx context.Context, monitorID string, rangeStr ...string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	rg := "24h"
+	if len(rangeStr) > 0 && strings.TrimSpace(rangeStr[0]) != "" {
+		rg = strings.TrimSpace(rangeStr[0])
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodGet, "/v1/monitors/"+seg+"/metrics?range="+url.QueryEscape(rg), nil, &out)
+	return out, err
+}
+
+// GetMonitorSLA returns 24h/7d/30d/90d monotonic SLA percentages for a monitor.
+func (c *Client) GetMonitorSLA(ctx context.Context, monitorID string) (map[string]any, error) {
+	seg, err := safeSegment(monitorID, "monitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodGet, "/v1/monitors/"+seg+"/sla", nil, &out)
+	return out, err
+}
+
+// ListIncidents returns recent incidents for the organization.
+func (c *Client) ListIncidents(ctx context.Context, limit int) (map[string]any, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 25
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/incidents?limit="+strconv.Itoa(limit), nil, &out)
+	return out, err
+}
+
+// DiagnoseIncident runs an instant 0-credit Live SRE Incident Diagnosis (UUID or INC-XXXX).
+func (c *Client) DiagnoseIncident(ctx context.Context, incidentID string) (map[string]any, error) {
+	seg, err := safeSegment(incidentID, "incidentID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodGet, "/v1/incidents/"+seg+"/diagnose", nil, &out)
+	return out, err
+}
+
+// AcknowledgeIncident acknowledges an open incident and pauses remaining escalation tiers.
+func (c *Client) AcknowledgeIncident(ctx context.Context, incidentID, note string) (map[string]any, error) {
+	seg, err := safeSegment(incidentID, "incidentID")
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{}
+	if strings.TrimSpace(note) != "" {
+		body["note"] = note
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/incidents/"+seg+"/acknowledge", body, &out)
+	return out, err
+}
+
+// ListAlertChannels lists all configured alert channels.
+func (c *Client) ListAlertChannels(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/alert-channels", nil, &out)
+	return out, err
+}
+
+// ListEscalationPolicies lists all escalation ladders.
+func (c *Client) ListEscalationPolicies(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/escalation-policies", nil, &out)
+	return out, err
+}
+
+// ListStatusPages lists all Cloudflare Edge Status Pages v2.
+func (c *Client) ListStatusPages(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/status-pages", nil, &out)
+	return out, err
+}
+
+// ListMaintenanceWindows lists active and scheduled maintenance windows.
+func (c *Client) ListMaintenanceWindows(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/maintenance-windows", nil, &out)
+	return out, err
+}
+
+// DeleteMaintenanceWindow cancels or removes a maintenance window.
+func (c *Client) DeleteMaintenanceWindow(ctx context.Context, windowID string) (map[string]any, error) {
+	seg, err := safeSegment(windowID, "windowID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodDelete, "/v1/maintenance-windows/"+seg, nil, &out)
+	return out, err
+}
+
+// ListAuditLogs lists workspace audit log events.
+func (c *Client) ListAuditLogs(ctx context.Context, limit int, category, q string) (map[string]any, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	params := url.Values{}
+	params.Set("limit", strconv.Itoa(limit))
+	if strings.TrimSpace(category) != "" {
+		params.Set("category", strings.TrimSpace(category))
+	}
+	if strings.TrimSpace(q) != "" {
+		params.Set("q", strings.TrimSpace(q))
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/audit-log?"+params.Encode(), nil, &out)
+	return out, err
+}
+
+// ListScheduledReports lists automated scheduled SLA reports.
+func (c *Client) ListScheduledReports(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/scheduled-reports", nil, &out)
 	return out, err
 }
 
@@ -425,5 +642,143 @@ func (c *Client) RunDatabaseCommand(ctx context.Context, databaseID string, payl
 	}
 	var out map[string]any
 	err = c.DoJSON(ctx, http.MethodPost, "/v1/databases/"+seg+"/psql", payload, &out)
+	return out, err
+}
+
+// ListVendorCatalog returns the 75/75 live-verified Vendor Radar catalog.
+func (c *Client) ListVendorCatalog(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/vendor-radar/catalog", nil, &out)
+	return out, err
+}
+
+// ListVendorMonitors returns subscribed Vendor Radar monitors.
+func (c *Client) ListVendorMonitors(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/vendor-radar/monitors", nil, &out)
+	return out, err
+}
+
+// CreateVendorMonitor subscribes to an external vendor in Vendor Radar.
+func (c *Client) CreateVendorMonitor(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/vendor-radar/monitors", payload, &out)
+	return out, err
+}
+
+// DeleteVendorMonitor removes a Vendor Radar subscription.
+func (c *Client) DeleteVendorMonitor(ctx context.Context, vendorMonitorID string) (map[string]any, error) {
+	seg, err := safeSegment(vendorMonitorID, "vendorMonitorID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodDelete, "/v1/vendor-radar/monitors/"+seg, nil, &out)
+	return out, err
+}
+
+// ListVendorEvents lists recent external vendor outage and maintenance events.
+func (c *Client) ListVendorEvents(ctx context.Context, limit int) (map[string]any, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 25
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/vendor-radar/events?limit="+strconv.Itoa(limit), nil, &out)
+	return out, err
+}
+
+// GetVendorSuggestions auto-detects external vendors from workspace monitors and DNS records.
+func (c *Client) GetVendorSuggestions(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/vendor-radar/suggestions", nil, &out)
+	return out, err
+}
+
+// ListVendorEarlyWarnings lists active 3-pillar Early Warning Signals.
+func (c *Client) ListVendorEarlyWarnings(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/vendor-radar/early-warnings", nil, &out)
+	return out, err
+}
+
+// ListSynthetics lists configured Playwright Headless Chromium synthetic monitors.
+func (c *Client) ListSynthetics(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/synthetics", nil, &out)
+	return out, err
+}
+
+// CreateSynthetic creates a Playwright Headless Chromium page-speed or transaction monitor.
+func (c *Client) CreateSynthetic(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/synthetics", payload, &out)
+	return out, err
+}
+
+// ListSyntheticRuns lists recent Chrome synthetic runs.
+func (c *Client) ListSyntheticRuns(ctx context.Context, limit int) (map[string]any, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/synthetics/runs?limit="+strconv.Itoa(limit), nil, &out)
+	return out, err
+}
+
+// TriggerSyntheticRun triggers an immediate on-demand Chrome synthetic run.
+func (c *Client) TriggerSyntheticRun(ctx context.Context, syntheticID string) (map[string]any, error) {
+	seg, err := safeSegment(syntheticID, "syntheticID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodPost, "/v1/synthetics/"+seg+"/run", map[string]any{}, &out)
+	return out, err
+}
+
+// ListRumSites lists configured cookie-free RUM sites.
+func (c *Client) ListRumSites(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/rum/sites", nil, &out)
+	return out, err
+}
+
+// GetRumSummary returns Core Web Vitals and Apdex analytics for a RUM site.
+func (c *Client) GetRumSummary(ctx context.Context, siteID string, rangeStr ...string) (map[string]any, error) {
+	seg, err := safeSegment(siteID, "siteID")
+	if err != nil {
+		return nil, err
+	}
+	rg := "7d"
+	if len(rangeStr) > 0 && strings.TrimSpace(rangeStr[0]) != "" {
+		rg = strings.TrimSpace(rangeStr[0])
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodGet, "/v1/rum/sites/"+seg+"/summary?range="+url.QueryEscape(rg), nil, &out)
+	return out, err
+}
+
+// ListGroups lists Monitor Groups in the organization.
+func (c *Client) ListGroups(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodGet, "/v1/groups", nil, &out)
+	return out, err
+}
+
+// CreateGroup creates a Monitor Group.
+func (c *Client) CreateGroup(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := c.DoJSON(ctx, http.MethodPost, "/v1/groups", payload, &out)
+	return out, err
+}
+
+// DeleteGroup removes a Monitor Group.
+func (c *Client) DeleteGroup(ctx context.Context, groupID string) (map[string]any, error) {
+	seg, err := safeSegment(groupID, "groupID")
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = c.DoJSON(ctx, http.MethodDelete, "/v1/groups/"+seg, nil, &out)
 	return out, err
 }
